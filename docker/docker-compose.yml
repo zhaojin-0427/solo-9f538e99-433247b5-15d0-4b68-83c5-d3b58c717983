@@ -1,0 +1,76 @@
+services:
+  receiver:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: fifo-handover:latest
+    container_name: fifo-receiver
+    environment:
+      FIFO_PATH: /data/handover.fifo
+      DATA_DIR: /data
+      LISTEN_PORT: "8000"
+    ports:
+      - "8000:8000"
+    volumes:
+      - handover-data:/data
+    # 接收器必须保持单进程、单 PID；不开启 Flask reloader
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status==200 else 1)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # 两个写端是“独立 Linux 写端”：各自独立容器、独立 PID，
+  # 通过共享的同一个命名管道（卷里的 handover.fifo）交接。
+  writer-a:
+    image: fifo-handover:latest
+    container_name: fifo-writer-a
+    depends_on:
+      receiver:
+        condition: service_healthy
+    environment:
+      FIFO_PATH: /data/handover.fifo
+      RX_BASE: http://receiver:8000
+    volumes:
+      - handover-data:/data
+    # 默认不自动发送；用 docker compose run 传参触发，例如：
+    #   docker compose run --rm writer-a \
+    #     python -I /app/writer_a.py --fifo /data/handover.fifo \
+    #     --base http://receiver:8000 --round 1
+    command: ["sleep", "infinity"]
+    restart: "no"
+
+  writer-b:
+    image: fifo-handover:latest
+    container_name: fifo-writer-b
+    depends_on:
+      receiver:
+        condition: service_healthy
+    environment:
+      FIFO_PATH: /data/handover.fifo
+      RX_BASE: http://receiver:8000
+    volumes:
+      - handover-data:/data
+    command: ["sleep", "infinity"]
+    restart: "no"
+
+  # 一键端到端试跑（串报 -> 在途修复 -> 回退）
+  demo:
+    image: fifo-handover:latest
+    container_name: fifo-demo
+    depends_on:
+      receiver:
+        condition: service_healthy
+    environment:
+      FIFO_PATH: /data/handover.fifo
+      RX_BASE: http://receiver:8000
+      PYTHON: python
+    volumes:
+      - handover-data:/data
+    command: ["bash", "/scripts/run_all.sh"]
+    restart: "no"
+    profiles: ["demo"]
+
+volumes:
+  handover-data:

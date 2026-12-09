@@ -1,0 +1,7 @@
+.venv/
+.tools/
+runs/
+__pycache__/
+*.pyc
+.git/
+*.strace
